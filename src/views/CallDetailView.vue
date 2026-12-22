@@ -70,6 +70,7 @@ const form = reactive({
   deadlineAt: "",
   location: "",
   maxEntriesPerArtist: 1,
+  submissionFormat: "categorized" as "categorized" | "open",
   maxAssetsPerEntry: 3,
   maxCategoriesPerAsset: 1,
   maxAssetsPerCategory: 1,
@@ -126,10 +127,11 @@ function buildPayload(): CallPayload {
     maxEntriesPerArtist: form.maxEntriesPerArtist || null,
     publicGalleryEnabled: form.publicGalleryEnabled,
     assetRules: {
+      submission_format: form.submissionFormat,
       max_assets_per_entry: form.maxAssetsPerEntry || null,
-      max_categories_per_asset: form.maxCategoriesPerAsset || null,
-      max_assets_per_category: form.maxAssetsPerCategory || null,
-      allowed_categories: ["people-presence", "nature-made", "human-made"]
+      max_categories_per_asset: form.submissionFormat === "categorized" ? form.maxCategoriesPerAsset || null : null,
+      max_assets_per_category: form.submissionFormat === "categorized" ? form.maxAssetsPerCategory || null : null,
+      allowed_categories: form.submissionFormat === "categorized" ? categories.value.map((category) => category.slug) : []
     }
   };
 }
@@ -230,6 +232,7 @@ async function load() {
       form.deadlineAt = toInputDateTime(call.deadlineAt);
       form.location = call.location || "";
       form.maxEntriesPerArtist = call.maxEntriesPerArtist || 1;
+      form.submissionFormat = call.assetRules?.submission_format === "open" ? "open" : "categorized";
       form.maxAssetsPerEntry = call.assetRules?.max_assets_per_entry || 3;
       form.maxCategoriesPerAsset = call.assetRules?.max_categories_per_asset || 1;
       form.maxAssetsPerCategory = call.assetRules?.max_assets_per_category || 1;
@@ -613,21 +616,32 @@ onMounted(load);
 
       <section class="panel">
         <h2>Entry rules</h2>
+        <fieldset class="field">
+          <legend>Submission format</legend>
+          <label class="checkbox-field">
+            <input v-model="form.submissionFormat" type="radio" value="categorized" />
+            <span>Categorized — entrants choose from the configured categories</span>
+          </label>
+          <label class="checkbox-field">
+            <input v-model="form.submissionFormat" type="radio" value="open" />
+            <span>Open — entrants submit images without categories</span>
+          </label>
+        </fieldset>
         <label class="field">
           <span>Call type</span>
           <input v-model="form.callType" type="text" required />
         </label>
         <div class="two-column">
           <label class="field">
-            <span>Images per entry</span>
+            <span>{{ form.submissionFormat === "open" ? "Images per photographer total" : "Images per entry" }}</span>
             <input v-model.number="form.maxAssetsPerEntry" type="number" min="1" />
           </label>
-          <label class="field">
+          <label v-if="form.submissionFormat === 'categorized'" class="field">
             <span>Categories per image</span>
             <input v-model.number="form.maxCategoriesPerAsset" type="number" min="1" />
           </label>
         </div>
-        <label class="field">
+        <label v-if="form.submissionFormat === 'categorized'" class="field">
           <span>Images per category</span>
           <input v-model.number="form.maxAssetsPerCategory" type="number" min="1" />
         </label>
@@ -636,7 +650,9 @@ onMounted(load);
           <span>Public gallery enabled</span>
         </label>
         <p class="helper-text">
-          Current setup: one artist entry packet, up to 3 images, one image per category.
+          {{ form.submissionFormat === "open"
+            ? `Open format: up to ${form.maxAssetsPerEntry} images per photographer total, without categories.`
+            : `Categorized format: up to ${form.maxAssetsPerEntry} images per entry and ${form.maxAssetsPerCategory} per category.` }}
         </p>
       </section>
 
@@ -685,7 +701,7 @@ onMounted(load);
             @save="saveSocialShareImage"
           />
 
-          <div class="category-toolbar">
+          <div v-if="form.submissionFormat === 'categorized'" class="category-toolbar">
             <button
               class="button subtle"
               type="button"
@@ -699,7 +715,7 @@ onMounted(load);
           <p v-if="categoryError" class="notice warning">{{ categoryError }}</p>
           <p v-if="categoryNotice" class="notice success">{{ categoryNotice }}</p>
 
-          <div class="category-create">
+          <div v-if="form.submissionFormat === 'categorized'" class="category-create">
             <div class="category-fields">
               <label class="field">
                 <span>New category</span>
@@ -734,7 +750,11 @@ onMounted(load);
             </div>
           </div>
 
-          <div v-if="categoriesLoading && !categories.length" class="category-empty">
+          <div v-if="form.submissionFormat === 'open'" class="category-empty">
+            Open-format challenges do not expose categories to participants. Existing category records are preserved.
+          </div>
+
+          <div v-else-if="categoriesLoading && !categories.length" class="category-empty">
             Loading categories...
           </div>
 
