@@ -50,7 +50,10 @@ const callId = computed(() => {
   return typeof value === "string" ? value : null;
 });
 const isNew = computed(() => route.name === "call-new" || !callId.value);
-const canSave = computed(() => Boolean(form.title.trim() && form.slug.trim()));
+const validImageLimits = computed(() => form.submissionFormat !== "open" ||
+  (Number.isSafeInteger(form.minAssetsPerEntry) && Number.isSafeInteger(form.maxAssetsPerEntry) &&
+    form.minAssetsPerEntry >= 1 && form.minAssetsPerEntry <= form.maxAssetsPerEntry));
+const canSave = computed(() => Boolean(form.title.trim() && form.slug.trim() && validImageLimits.value));
 const statusDetails = computed(() => statuses.value.find((status) => status.key === form.status));
 const canPublish = computed(
   () => !isNew.value && form.status !== "open" && canSave.value && !saving.value && !publishing.value
@@ -72,6 +75,7 @@ const form = reactive({
   maxEntriesPerArtist: 1,
   submissionFormat: "categorized" as "categorized" | "open",
   maxAssetsPerEntry: 3,
+  minAssetsPerEntry: 1,
   maxCategoriesPerAsset: 1,
   maxAssetsPerCategory: 1,
   publicGalleryEnabled: true
@@ -129,6 +133,7 @@ function buildPayload(): CallPayload {
     assetRules: {
       submission_format: form.submissionFormat,
       max_assets_per_entry: form.maxAssetsPerEntry || null,
+      ...(form.submissionFormat === "open" ? { min_assets_per_entry: form.minAssetsPerEntry } : {}),
       max_categories_per_asset: form.submissionFormat === "categorized" ? form.maxCategoriesPerAsset || null : null,
       max_assets_per_category: form.submissionFormat === "categorized" ? form.maxAssetsPerCategory || null : null,
       allowed_categories: form.submissionFormat === "categorized" ? categories.value.map((category) => category.slug) : []
@@ -234,6 +239,7 @@ async function load() {
       form.maxEntriesPerArtist = call.maxEntriesPerArtist || 1;
       form.submissionFormat = call.assetRules?.submission_format === "open" ? "open" : "categorized";
       form.maxAssetsPerEntry = call.assetRules?.max_assets_per_entry || 3;
+      form.minAssetsPerEntry = call.assetRules?.min_assets_per_entry ?? 1;
       form.maxCategoriesPerAsset = call.assetRules?.max_categories_per_asset || 1;
       form.maxAssetsPerCategory = call.assetRules?.max_assets_per_category || 1;
       form.publicGalleryEnabled = Boolean(call.publicGalleryEnabled);
@@ -633,8 +639,12 @@ onMounted(load);
         </label>
         <div class="two-column">
           <label class="field">
-            <span>{{ form.submissionFormat === "open" ? "Images per photographer total" : "Images per entry" }}</span>
+            <span>{{ form.submissionFormat === "open" ? "Maximum images per photographer" : "Images per entry" }}</span>
             <input v-model.number="form.maxAssetsPerEntry" type="number" min="1" />
+          </label>
+          <label v-if="form.submissionFormat === 'open'" class="field">
+            <span>Minimum images per photographer</span>
+            <input v-model.number="form.minAssetsPerEntry" type="number" min="1" step="1" />
           </label>
           <label v-if="form.submissionFormat === 'categorized'" class="field">
             <span>Categories per image</span>
@@ -651,9 +661,10 @@ onMounted(load);
         </label>
         <p class="helper-text">
           {{ form.submissionFormat === "open"
-            ? `Open format: up to ${form.maxAssetsPerEntry} images per photographer total, without categories.`
+            ? `Open format: ${form.minAssetsPerEntry} to ${form.maxAssetsPerEntry} images per photographer total, without categories.`
             : `Categorized format: up to ${form.maxAssetsPerEntry} images per entry and ${form.maxAssetsPerCategory} per category.` }}
         </p>
+        <p v-if="!validImageLimits" role="alert">Use whole numbers with 1 ≤ minimum ≤ maximum.</p>
       </section>
 
       <section class="panel wide">
