@@ -29,6 +29,8 @@ export interface CallSummary {
 }
 
 export interface CallAssetRules {
+  min_assets_per_entry?: number;
+  submission_format?: "categorized" | "open";
   max_assets_per_entry?: number | null;
   max_categories_per_asset?: number | null;
   max_assets_per_category?: number | null;

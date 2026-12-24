@@ -134,11 +134,11 @@ async function toggleEditorsPick(entry: EntrySummary, assetId: string, editorsPi
 }
 
 function categoryText(entry: EntrySummary) {
-  return entry.categories?.map((category) => category.label).join(", ") || "Uncategorized";
+  return entry.categories?.map((category) => category.label).join(", ") || "";
 }
 
 function assetCategoryText(asset: NonNullable<EntrySummary["assets"]>[number]) {
-  return asset.categories?.map((category) => category.label).join(", ") || "Uncategorized";
+  return asset.categories?.map((category) => category.label).join(", ") || "";
 }
 
 onMounted(loadEntries);
@@ -198,7 +198,7 @@ onMounted(loadEntries);
               <dt>Call</dt>
               <dd>{{ entry.callTitle || entry.callSlug || "Unknown" }}</dd>
             </div>
-            <div>
+            <div v-if="categoryText(entry)">
               <dt>Category</dt>
               <dd>{{ categoryText(entry) }}</dd>
             </div>
@@ -231,7 +231,7 @@ onMounted(loadEntries);
                 <div class="asset-review-heading">
                   <div>
                     <h3>{{ asset.title || "Untitled" }}</h3>
-                    <p class="muted">{{ assetCategoryText(asset) }}</p>
+                    <p v-if="assetCategoryText(asset)" class="muted">{{ assetCategoryText(asset) }}</p>
                   </div>
                   <span class="status-pill">{{ asset.status || "submitted" }}</span>
                 </div>

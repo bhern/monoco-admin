@@ -50,7 +50,10 @@ const callId = computed(() => {
   return typeof value === "string" ? value : null;
 });
 const isNew = computed(() => route.name === "call-new" || !callId.value);
-const canSave = computed(() => Boolean(form.title.trim() && form.slug.trim()));
+const validImageLimits = computed(() => form.submissionFormat !== "open" ||
+  (Number.isSafeInteger(form.minAssetsPerEntry) && Number.isSafeInteger(form.maxAssetsPerEntry) &&
+    form.minAssetsPerEntry >= 1 && form.minAssetsPerEntry <= form.maxAssetsPerEntry));
+const canSave = computed(() => Boolean(form.title.trim() && form.slug.trim() && validImageLimits.value));
 const statusDetails = computed(() => statuses.value.find((status) => status.key === form.status));
 const canPublish = computed(
   () => !isNew.value && form.status !== "open" && canSave.value && !saving.value && !publishing.value
@@ -70,7 +73,9 @@ const form = reactive({
   deadlineAt: "",
   location: "",
   maxEntriesPerArtist: 1,
+  submissionFormat: "categorized" as "categorized" | "open",
   maxAssetsPerEntry: 3,
+  minAssetsPerEntry: 1,
   maxCategoriesPerAsset: 1,
   maxAssetsPerCategory: 1,
   publicGalleryEnabled: true
@@ -126,10 +131,12 @@ function buildPayload(): CallPayload {
     maxEntriesPerArtist: form.maxEntriesPerArtist || null,
     publicGalleryEnabled: form.publicGalleryEnabled,
     assetRules: {
+      submission_format: form.submissionFormat,
       max_assets_per_entry: form.maxAssetsPerEntry || null,
-      max_categories_per_asset: form.maxCategoriesPerAsset || null,
-      max_assets_per_category: form.maxAssetsPerCategory || null,
-      allowed_categories: ["people-presence", "nature-made", "human-made"]
+      ...(form.submissionFormat === "open" ? { min_assets_per_entry: form.minAssetsPerEntry } : {}),
+      max_categories_per_asset: form.submissionFormat === "categorized" ? form.maxCategoriesPerAsset || null : null,
+      max_assets_per_category: form.submissionFormat === "categorized" ? form.maxAssetsPerCategory || null : null,
+      allowed_categories: form.submissionFormat === "categorized" ? categories.value.map((category) => category.slug) : []
     }
   };
 }
@@ -230,7 +237,9 @@ async function load() {
       form.deadlineAt = toInputDateTime(call.deadlineAt);
       form.location = call.location || "";
       form.maxEntriesPerArtist = call.maxEntriesPerArtist || 1;
+      form.submissionFormat = call.assetRules?.submission_format === "open" ? "open" : "categorized";
       form.maxAssetsPerEntry = call.assetRules?.max_assets_per_entry || 3;
+      form.minAssetsPerEntry = call.assetRules?.min_assets_per_entry ?? 1;
       form.maxCategoriesPerAsset = call.assetRules?.max_categories_per_asset || 1;
       form.maxAssetsPerCategory = call.assetRules?.max_assets_per_category || 1;
       form.publicGalleryEnabled = Boolean(call.publicGalleryEnabled);
@@ -613,96 +622,62 @@ onMounted(load);
 
       <section class="panel">
         <h2>Entry rules</h2>
+        <p class="muted">Choose how photographers enter this challenge. Open challenges have no categories. Categorized challenges use the named categories you configure below.</p>
+        <fieldset class="field">
+          <legend>Submission format</legend>
+          <label class="checkbox-field">
+            <input v-model="form.submissionFormat" type="radio" value="categorized" />
+            <span>Categorized — one image per category</span>
+          </label>
+          <label class="checkbox-field">
+            <input v-model="form.submissionFormat" type="radio" value="open" />
+            <span>Open — set a minimum and maximum per photographer</span>
+          </label>
+        </fieldset>
         <label class="field">
           <span>Call type</span>
           <input v-model="form.callType" type="text" required />
         </label>
         <div class="two-column">
           <label class="field">
-            <span>Images per entry</span>
+            <span>{{ form.submissionFormat === "open" ? "Maximum images per photographer" : "Images per entry" }}</span>
             <input v-model.number="form.maxAssetsPerEntry" type="number" min="1" />
           </label>
-          <label class="field">
-            <span>Categories per image</span>
-            <input v-model.number="form.maxCategoriesPerAsset" type="number" min="1" />
+          <label v-if="form.submissionFormat === 'open'" class="field">
+            <span>Minimum images per photographer</span>
+            <input v-model.number="form.minAssetsPerEntry" type="number" min="1" step="1" />
           </label>
         </div>
-        <label class="field">
-          <span>Images per category</span>
-          <input v-model.number="form.maxAssetsPerCategory" type="number" min="1" />
-        </label>
         <label class="checkbox-field">
           <input v-model="form.publicGalleryEnabled" type="checkbox" />
           <span>Public gallery enabled</span>
         </label>
         <p class="helper-text">
-          Current setup: one artist entry packet, up to 3 images, one image per category.
+          {{ form.submissionFormat === "open"
+            ? `Open format: ${form.minAssetsPerEntry} to ${form.maxAssetsPerEntry} images per photographer total, without categories.`
+            : `Categorized format: up to ${form.maxAssetsPerEntry} images per entry, one per category.` }}
         </p>
-      </section>
-
-      <section class="panel wide">
-        <h2>Assets and categories</h2>
-        <p class="muted">
-          Category records control what each submitted image can be assigned to.
-        </p>
-
-        <div v-if="isNew" class="category-empty">
-          Save the call before editing categories.
-        </div>
-
-        <template v-else>
-          <p v-if="assetError" class="notice warning">{{ assetError }}</p>
-          <p v-if="assetNotice" class="notice success">{{ assetNotice }}</p>
-
-          <SingleImageUploader
-            label="Call hero"
-            help-text="Main public image for this call."
-            :image="toImageAsset(latestAsset('call-hero'))"
-            :upload-context="{ scope: 'call', call_id: callId, asset_role: 'call-hero' }"
-            :busy="uploadingAssetKey === 'call:call-hero'"
-            upload-label="Upload hero"
-            replace-label="Replace hero"
-            @upload="uploadAsset"
-            @remove="removeAsset"
-          />
-
-          <div class="asset-section-divider"></div>
-
-          <div class="asset-section-heading">
-            <div>
-              <h3>Social share image</h3>
-              <p class="muted">Generate a Facebook and Open Graph image from the current hero and challenge copy.</p>
-            </div>
-          </div>
-
-          <SocialShareGenerator
-            :hero-url="latestAsset('call-hero')?.publicUrl"
-            :title="form.title"
-            :subtitle="form.subtitle"
-            :close-at="form.closeAt"
-            :current-url="latestAsset('social-share')?.publicUrl"
-            :busy="uploadingAssetKey === 'call:social-share'"
-            @save="saveSocialShareImage"
-          />
-
-          <div class="category-toolbar">
+        <p v-if="!validImageLimits" role="alert">Use whole numbers with 1 ≤ minimum ≤ maximum.</p>
+        <template v-if="!isNew">
+          <div v-if="form.submissionFormat === 'categorized'" class="category-toolbar">
+            <strong>{{ categories.length }} {{ categories.length === 1 ? "category" : "categories" }}</strong>
             <button
               class="button subtle"
               type="button"
               :disabled="categoriesLoading"
               @click="seedDefaultCategories"
             >
-              {{ categoriesLoading ? "Working" : "Create monthly defaults" }}
+              {{ categoriesLoading ? "Working" : "Add the standard monthly categories" }}
             </button>
           </div>
 
           <p v-if="categoryError" class="notice warning">{{ categoryError }}</p>
           <p v-if="categoryNotice" class="notice success">{{ categoryNotice }}</p>
 
-          <div class="category-create">
+          <div v-if="form.submissionFormat === 'categorized'" class="category-create">
             <div class="category-fields">
               <label class="field">
-                <span>New category</span>
+                <span>Category name</span>
                 <input v-model="newCategory.label" type="text" placeholder="Architecture" />
               </label>
               <label class="field">
@@ -734,7 +709,11 @@ onMounted(load);
             </div>
           </div>
 
-          <div v-if="categoriesLoading && !categories.length" class="category-empty">
+          <div v-if="form.submissionFormat === 'open'" class="category-empty">
+            Open-format challenges do not expose categories to participants. Existing category records are preserved.
+          </div>
+
+          <div v-else-if="categoriesLoading && !categories.length" class="category-empty">
             Loading categories...
           </div>
 
@@ -796,9 +775,57 @@ onMounted(load);
           </div>
 
           <div v-else class="category-empty">
-            No categories yet. Create the monthly defaults to add People & Presence,
-            Nature-made, and Human-made.
+            No categories yet. Add your own names above, or use the standard monthly categories.
           </div>
+        </template>
+        <p v-else-if="form.submissionFormat === 'categorized'" class="helper-text">Save as a draft, then return to Entry rules to add categories before opening the challenge.</p>
+      </section>
+
+      <section class="panel wide">
+        <h2>Challenge assets and categories</h2>
+        <p class="muted">
+          {{ form.submissionFormat === "open" ? "This challenge accepts images without categories." : "Add one row for each category you want photographers to choose from." }}
+        </p>
+
+        <div v-if="isNew" class="category-empty">
+          {{ form.submissionFormat === "open" ? "Save the challenge to add a hero or share image." : "Save the challenge as a draft to add and edit its categories." }}
+        </div>
+
+        <template v-else>
+          <p v-if="assetError" class="notice warning">{{ assetError }}</p>
+          <p v-if="assetNotice" class="notice success">{{ assetNotice }}</p>
+
+          <SingleImageUploader
+            label="Call hero"
+            help-text="Main public image for this call."
+            :image="toImageAsset(latestAsset('call-hero'))"
+            :upload-context="{ scope: 'call', call_id: callId, asset_role: 'call-hero' }"
+            :busy="uploadingAssetKey === 'call:call-hero'"
+            upload-label="Upload hero"
+            replace-label="Replace hero"
+            @upload="uploadAsset"
+            @remove="removeAsset"
+          />
+
+          <div class="asset-section-divider"></div>
+
+          <div class="asset-section-heading">
+            <div>
+              <h3>Social share image</h3>
+              <p class="muted">Generate a Facebook and Open Graph image from the current hero and challenge copy.</p>
+            </div>
+          </div>
+
+          <SocialShareGenerator
+            :hero-url="latestAsset('call-hero')?.publicUrl"
+            :title="form.title"
+            :subtitle="form.subtitle"
+            :close-at="form.closeAt"
+            :current-url="latestAsset('social-share')?.publicUrl"
+            :busy="uploadingAssetKey === 'call:social-share'"
+            @save="saveSocialShareImage"
+          />
+
         </template>
       </section>
     </form>
